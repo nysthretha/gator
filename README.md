@@ -10,30 +10,33 @@ Gator is a command-line tool that lets users follow and aggregate RSS feeds. It 
 
 ```
 gator/
-├── main.go                          # CLI entry point, command routing, handlers
-├── rss.go                           # RSS feed fetching and XML parsing
+├── main.go                              # CLI entry point, command routing, handlers
+├── rss.go                               # RSS feed fetching and XML parsing
 ├── internal/
 │   ├── config/
-│   │   └── config.go                # Config file read/write (~/.gatorconfig.json)
-│   └── database/                    # sqlc-generated database layer
+│   │   └── config.go                    # Config file read/write (~/.gatorconfig.json)
+│   └── database/                        # sqlc-generated database layer
 │       ├── db.go
 │       ├── models.go
 │       ├── users.sql.go
 │       ├── get_user.sql.go
 │       ├── get_users.sql.go
 │       ├── reset.sql.go
-│       └── feeds.sql.go
+│       ├── feeds.sql.go
+│       └── feed_follows.sql.go
 ├── sql/
 │   ├── schema/
-│   │   ├── 001_users.sql            # Goose migration: users table
-│   │   └── 002_feeds.sql            # Goose migration: feeds table
+│   │   ├── 001_users.sql                # Goose migration: users table
+│   │   ├── 002_feeds.sql                # Goose migration: feeds table
+│   │   └── 003_feed_follows.sql         # Goose migration: feed_follows table
 │   └── queries/
-│       ├── users.sql                # CreateUser query
-│       ├── get_user.sql             # GetUser query
-│       ├── get_users.sql            # GetUsers query
-│       ├── reset.sql                # DeleteAllUsers query
-│       └── feeds.sql                # CreateFeed, GetFeeds queries
-└── sqlc.yaml                        # sqlc configuration
+│       ├── users.sql                    # CreateUser query
+│       ├── get_user.sql                 # GetUser query
+│       ├── get_users.sql                # GetUsers query
+│       ├── reset.sql                    # DeleteAllUsers query
+│       ├── feeds.sql                    # CreateFeed, GetFeedByURL, GetFeeds queries
+│       └── feed_follows.sql             # CreateFeedFollow, DeleteFeedFollow, GetFeedFollowsForUser queries
+└── sqlc.yaml                            # sqlc configuration
 ```
 
 ## Configuration
@@ -82,6 +85,9 @@ go run . <command> [arguments]
 | `login` | `<username>` | Switch to an existing user |
 | `users` | | List all users; marks the current user with `(current)` |
 | `reset` | | Delete all users from the database |
-| `addfeed` | `<name> <url>` | Add a new RSS feed (tied to the current user) |
+| `addfeed` | `<name> <url>` | Add a new RSS feed and auto-follow it (requires login) |
 | `feeds` | | List all feeds with their URL and creator |
+| `follow` | `<url>` | Follow an existing feed by URL (requires login) |
+| `unfollow` | `<url>` | Unfollow a feed by URL (requires login) |
+| `following` | | List all feeds the current user is following (requires login) |
 | `agg` | | Fetch and print the aggregated RSS feed from wagslane.dev |
