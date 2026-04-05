@@ -10,20 +10,26 @@ Gator is a command-line tool that lets users follow and aggregate RSS feeds. It 
 
 ```
 gator/
-├── main.go                      # CLI entry point, command routing
+├── main.go                          # CLI entry point, command routing, handlers
 ├── internal/
 │   ├── config/
-│   │   └── config.go            # Config file read/write (~/.gatorconfig.json)
-│   └── database/                # sqlc-generated database layer
+│   │   └── config.go                # Config file read/write (~/.gatorconfig.json)
+│   └── database/                    # sqlc-generated database layer
 │       ├── db.go
 │       ├── models.go
-│       └── users.sql.go
+│       ├── users.sql.go
+│       ├── get_user.sql.go
+│       ├── get_users.sql.go
+│       └── reset.sql.go
 ├── sql/
 │   ├── schema/
-│   │   └── 001_users.sql        # Goose migration: users table
+│   │   └── 001_users.sql            # Goose migration: users table
 │   └── queries/
-│       └── users.sql            # sqlc queries
-└── sqlc.yaml                    # sqlc configuration
+│       ├── users.sql                # CreateUser query
+│       ├── get_user.sql             # GetUser query
+│       ├── get_users.sql            # GetUsers query
+│       └── reset.sql                # DeleteAllUsers query
+└── sqlc.yaml                        # sqlc configuration
 ```
 
 ## Configuration
@@ -51,17 +57,24 @@ Gator stores its configuration at `~/.gatorconfig.json`:
    ```bash
    goose -dir sql/schema postgres "your-connection-string" up
    ```
-3. Create `~/.gatorconfig.json` with your database URL.
+3. Create `~/.gatorconfig.json` with your database URL:
+   ```json
+   {
+     "db_url": "postgres://user:password@localhost:5432/gator"
+   }
+   ```
 
 ## Usage
 
 ```bash
-# Set the current user
-go run . login <username>
+go run . <command> [arguments]
 ```
 
 ## Commands
 
 | Command | Arguments | Description |
 |---------|-----------|-------------|
-| `login` | `<username>` | Set the current user in the config file |
+| `register` | `<username>` | Create a new user and set them as current |
+| `login` | `<username>` | Switch to an existing user |
+| `users` | | List all users; marks the current user with `(current)` |
+| `reset` | | Delete all users from the database |

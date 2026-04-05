@@ -1,15 +1,23 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"time"
 
+	"database/sql"
+
+	_ "github.com/lib/pq"
+	"github.com/google/uuid"
 	"github.com/nysthretha/gator/internal/config"
+	"github.com/nysthretha/gator/internal/database"
 )
 
 type state struct {
+	db  *database.Queries
 	cfg *config.Config
 }
 
@@ -38,10 +46,67 @@ func handlerLogin(s *state, cmd command) error {
 	if len(cmd.args) == 0 {
 		return errors.New("login requires a username argument")
 	}
-	if err := s.cfg.SetUser(cmd.args[0]); err != nil {
+	name := cmd.args[0]
+
+	if _, err := s.db.GetUser(context.Background(), name); err != nil {
+		fmt.Fprintln(os.Stderr, "error: user does not exist")
+		os.Exit(1)
+	}
+
+	if err := s.cfg.SetUser(name); err != nil {
 		return err
 	}
-	fmt.Printf("User set to %q\n", cmd.args[0])
+	fmt.Printf("User set to %q\n", name)
+	return nil
+}
+
+func handlerUsers(s *state, cmd command) error {
+	users, err := s.db.GetUsers(context.Background())
+	if err != nil {
+		return fmt.Errorf("could not fetch users: %w", err)
+	}
+	for _, u := range users {
+		if u.Name == s.cfg.CurrentUserName {
+			fmt.Printf("* %s (current)\n", u.Name)
+		} else {
+			fmt.Printf("* %s\n", u.Name)
+		}
+	}
+	return nil
+}
+
+func handlerReset(s *state, cmd command) error {
+	if err := s.db.DeleteAllUsers(context.Background()); err != nil {
+		return fmt.Errorf("reset failed: %w", err)
+	}
+	fmt.Println("Database reset: all users deleted.")
+	return nil
+}
+
+func handlerRegister(s *state, cmd command) error {
+	if len(cmd.args) == 0 {
+		return errors.New("register requires a name argument")
+	}
+	name := cmd.args[0]
+	now := time.Now()
+
+	user, err := s.db.CreateUser(context.Background(), database.CreateUserParams{
+		ID:        uuid.New(),
+		CreatedAt: now,
+		UpdatedAt: now,
+		Name:      name,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: user already exists or could not be created")
+		os.Exit(1)
+	}
+
+	if err := s.cfg.SetUser(name); err != nil {
+		return err
+	}
+
+	fmt.Printf("User created: %q\n", name)
+	log.Printf("debug: %+v\n", user)
 	return nil
 }
 
@@ -51,10 +116,23 @@ func main() {
 		log.Fatal(err)
 	}
 
-	s := &state{cfg: &cfg}
+	db, err := sql.Open("postgres", cfg.DBURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	dbQueries := database.New(db)
+
+	s := &state{
+		db:  dbQueries,
+		cfg: &cfg,
+	}
 
 	cmds := &commands{handlers: make(map[string]func(*state, command) error)}
 	cmds.register("login", handlerLogin)
+	cmds.register("register", handlerRegister)
+	cmds.register("reset", handlerReset)
+	cmds.register("users", handlerUsers)
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "error: not enough arguments provided")
