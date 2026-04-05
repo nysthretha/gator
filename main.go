@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"time"
-
-	"database/sql"
 
 	_ "github.com/lib/pq"
 	"github.com/google/uuid"
@@ -202,13 +202,114 @@ func handlerFollowing(s *state, cmd command, user database.User) error {
 	return nil
 }
 
-func handlerAgg(s *state, cmd command) error {
-	feed, err := fetchFeed(context.Background(), "https://www.wagslane.dev/index.xml")
-	if err != nil {
-		return fmt.Errorf("could not fetch feed: %w", err)
+var pubDateFormats = []string{
+	time.RFC1123Z,
+	time.RFC1123,
+	time.RFC3339,
+	"Mon, 2 Jan 2006 15:04:05 -0700",
+	"Mon, 2 Jan 2006 15:04:05 MST",
+	"2006-01-02T15:04:05Z",
+}
+
+func parsePubDate(s string) sql.NullTime {
+	for _, layout := range pubDateFormats {
+		if t, err := time.Parse(layout, s); err == nil {
+			return sql.NullTime{Time: t, Valid: true}
+		}
 	}
-	fmt.Printf("%+v\n", feed)
+	return sql.NullTime{}
+}
+
+func scrapeFeeds(s *state) {
+	feed, err := s.db.GetNextFeedToFetch(context.Background())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error getting next feed:", err)
+		return
+	}
+
+	if err := s.db.MarkFeedFetched(context.Background(), feed.ID); err != nil {
+		fmt.Fprintln(os.Stderr, "error marking feed fetched:", err)
+		return
+	}
+
+	rssFeed, err := fetchFeed(context.Background(), feed.Url)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error fetching feed:", err)
+		return
+	}
+
+	fmt.Printf("--- %s ---\n", feed.Name)
+	now := time.Now()
+	for _, item := range rssFeed.Channel.Items {
+		_, err := s.db.CreatePost(context.Background(), database.CreatePostParams{
+			ID:          uuid.New(),
+			CreatedAt:   now,
+			UpdatedAt:   now,
+			Title:       item.Title,
+			Url:         item.Link,
+			Description: sql.NullString{String: item.Description, Valid: item.Description != ""},
+			PublishedAt: parsePubDate(item.PubDate),
+			FeedID:      feed.ID,
+		})
+		if err != nil {
+			// ignore duplicate URL errors, log anything else
+			if err.Error() != `pq: duplicate key value violates unique constraint "posts_url_key"` {
+				log.Printf("error saving post %q: %v", item.Title, err)
+			}
+			continue
+		}
+		fmt.Println("saved:", item.Title)
+	}
+}
+
+func handlerBrowse(s *state, cmd command, user database.User) error {
+	limit := int32(2)
+	if len(cmd.args) > 0 {
+		n, err := strconv.Atoi(cmd.args[0])
+		if err != nil {
+			return fmt.Errorf("invalid limit %q: %w", cmd.args[0], err)
+		}
+		limit = int32(n)
+	}
+
+	posts, err := s.db.GetPostsForUser(context.Background(), database.GetPostsForUserParams{
+		UserID: user.ID,
+		Limit:  limit,
+	})
+	if err != nil {
+		return fmt.Errorf("could not fetch posts: %w", err)
+	}
+
+	for _, p := range posts {
+		fmt.Printf("--- %s ---\n", p.Title)
+		fmt.Printf("URL: %s\n", p.Url)
+		if p.PublishedAt.Valid {
+			fmt.Printf("Published: %s\n", p.PublishedAt.Time.Format(time.RFC1123))
+		}
+		if p.Description.Valid && p.Description.String != "" {
+			fmt.Printf("Description: %s\n", p.Description.String)
+		}
+		fmt.Println()
+	}
 	return nil
+}
+
+func handlerAgg(s *state, cmd command) error {
+	if len(cmd.args) == 0 {
+		return errors.New("agg requires a time_between_reqs argument (e.g. 1s, 1m, 1h)")
+	}
+
+	timeBetweenRequests, err := time.ParseDuration(cmd.args[0])
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", cmd.args[0], err)
+	}
+
+	fmt.Printf("Collecting feeds every %s\n", timeBetweenRequests)
+
+	ticker := time.NewTicker(timeBetweenRequests)
+	for ; ; <-ticker.C {
+		scrapeFeeds(s)
+	}
 }
 
 func handlerRegister(s *state, cmd command) error {
@@ -267,6 +368,7 @@ func main() {
 	cmds.register("follow", middlewareLoggedIn(handlerFollow))
 	cmds.register("following", middlewareLoggedIn(handlerFollowing))
 	cmds.register("unfollow", middlewareLoggedIn(handlerUnfollow))
+	cmds.register("browse", middlewareLoggedIn(handlerBrowse))
 
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "error: not enough arguments provided")
